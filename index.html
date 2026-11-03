@@ -383,9 +383,12 @@ const STATUSES = ["未着手","進行中","完了","なし"];   // なし＝こ�
 const STAT_CLASS = {"完了":"st-done","進行中":"st-prog","未着手":"","なし":"st-skip"};
 const SETTLED = ["完了","なし"];   // 進捗・フェーズ判定で「処理済み」とみなす
 const STAGES = ["構想中","提案中","サンプル依頼","採用","不採用","保留"];   // 商品ステータス
+// 保存する値は据え置き、画面の表示名だけ変える（「採用」→「導入済み」）
+const STAGE_LABEL = {"採用":"導入済み"};
+const stageLabel = s=>STAGE_LABEL[s]||s;
 const STAGE_KEY = {"構想中":"idea","提案中":"prop","サンプル依頼":"sample","採用":"adopt","不採用":"reject","保留":"hold"};
 // 一覧のタブ。進行中＝構想中・提案中・サンプル依頼
-const TABS = [["active","進行中",["構想中","提案中","サンプル依頼"]],["adopt","採用",["採用"]],["reject","不採用",["不採用"]],["hold","保留",["保留"]]];
+const TABS = [["active","進行中",["構想中","提案中","サンプル依頼"]],["adopt","導入済み",["採用"]],["reject","不採用",["不採用"]],["hold","保留",["保留"]]];
 const KINDS = ["自社商品","OEM"];   // 商品区分
 const KIND_KEY = {"自社商品":"own","OEM":"oem"};
 
@@ -668,7 +671,7 @@ function card(p){
         ${(p.nextDate||p.nextAction)?`<div class="pnext${p.nextDate&&p.nextDate<todayStr()?" over":""}" title="次回アクション"><b>次回 ${p.nextDate?esc(p.nextDate.slice(5).replace("-","/")):"日付未定"}</b>${esc(p.nextAction||"")}</div>`:""}
       </div>
       <div class="pc-topright">
-        <span class="stagepill sp-${STAGE_KEY[stage]}">${esc(stage)}</span>
+        <span class="stagepill sp-${STAGE_KEY[stage]}">${esc(stageLabel(stage))}</span>
         <span class="phasetag${full?" done":""}">${esc(rejected?"不採用":cp)}</span>
       </div>
     </div>
@@ -712,7 +715,7 @@ function openDetail(id){
   if(!p.stage) p.stage="構想中";
   const stageSel=el("select","stagesel stage-"+STAGE_KEY[p.stage]);
   stageSel.title="商品ステータス";
-  stageSel.innerHTML=STAGES.map(s=>`<option${s===p.stage?" selected":""}>${s}</option>`).join("");
+  stageSel.innerHTML=STAGES.map(s=>`<option value="${s}"${s===p.stage?" selected":""}>${stageLabel(s)}</option>`).join("");
   stageSel.addEventListener("change",()=>{ p.stage=stageSel.value; stageSel.className="stagesel stage-"+STAGE_KEY[p.stage]; persist(); render(); });
   sels.appendChild(stageSel);
   const x=el("button","x",`<svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`);
