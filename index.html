@@ -193,6 +193,9 @@
   .attach .af .btn{padding:4px 9px;font-size:12px}
   .attach .none{font-size:12px;color:var(--muted)}
   .attach .add{align-self:flex-start;padding:5px 11px;font-size:12px}
+  .attach .foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .attach .hint{font-size:11px;color:var(--muted)}
+  .attach.drop{border-style:dashed;border-color:var(--accent);background:var(--accent-soft)}
   /* 自動計算フィールド（値入率）は入力不可・見た目で区別 */
   .field .uwrap.auto{background:var(--surface-2);border-style:dashed}
   .field .uwrap.auto:focus-within{box-shadow:none;border-color:var(--line-strong)}
@@ -534,6 +537,11 @@ async function serverCall(payload, keepalive){
 /* 添付ファイル（製造原価表）。ファイル本体は共有サーバー側のGoogleドライブに置き、商品には名前とIDだけを持たせる */
 const ATTACH_MAX=10*1024*1024;   // サーバー側の上限と同じ10MB
 const attachErr=r=>({action:"共有サーバーのスクリプトが古いままです。管理者がスクリプトを更新してください",toolarge:"10MBを超えています",notfound:"ファイルが見つかりません（削除された可能性があります）",token:"合言葉が違います",empty:"空のファイルです"}[r.error]||r.message||r.error||"不明なエラー");
+const ATTACH_EXT=/\.(xlsx|xlsm|xls|csv)$/i;
+const hasFiles=e=>!!(e.dataTransfer && [...e.dataTransfer.types].includes("Files"));
+// 添付欄の外にファイルを落としたとき、ブラウザがそのファイルを開いて画面が切り替わらないようにする
+window.addEventListener("dragover",e=>{ if(hasFiles(e)) e.preventDefault(); });
+window.addEventListener("drop",e=>{ if(!hasFiles(e)) return; e.preventDefault(); if(openId) toast("「製造原価表（Excel）」の欄にドロップしてください"); });
 function fmtSize(n){ n=Number(n)||0; return n>=1048576? (n/1048576).toFixed(1)+"MB" : Math.max(1,Math.round(n/1024))+"KB"; }
 function fileToBase64(file){ return new Promise((ok,ng)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>ng(new Error("ファイルを読めません")); r.readAsDataURL(file); }); }
 async function downloadAttachment(a){
@@ -799,12 +807,17 @@ function openDetail(id){
         const rm=el("button","btn danger","削除"); rm.type="button"; rm.onclick=()=>removeAttachment(a);
         row.append(fn,fm,dl,rm); box.appendChild(row);
       });
-      if(isConnected()){ const add=el("button","btn add","＋ ファイルを添付"); add.type="button"; add.onclick=()=>picker.click(); box.appendChild(add); }
+      if(isConnected()){
+        const foot=el("div","foot");
+        const add=el("button","btn add","＋ ファイルを添付"); add.type="button"; add.onclick=()=>picker.click();
+        foot.append(add, el("span","hint","またはここにExcelファイルをドロップ"));
+        box.appendChild(foot);
+      }
       box.appendChild(picker);
     };
-    picker.onchange=async()=>{
-      const list=[...picker.files]; picker.value="";
+    const upload=async list=>{
       for(const file of list){
+        if(!ATTACH_EXT.test(file.name)){ toast("「"+file.name+"」はExcel（.xlsx・.xlsm・.xls）かCSVではないため添付できません"); continue; }
         if(file.size>ATTACH_MAX){ toast("「"+file.name+"」は10MBを超えるため添付できません"); continue; }
         box.classList.add("busy"); toast("「"+file.name+"」をアップロード中…");
         try{
@@ -817,6 +830,19 @@ function openDetail(id){
         finally{ box.classList.remove("busy"); draw(); }
       }
     };
+    picker.onchange=()=>{ const list=[...picker.files]; picker.value=""; upload(list); };
+    // ドラッグ＆ドロップで添付
+    let depth=0;
+    box.addEventListener("dragenter",e=>{ if(!hasFiles(e)) return; e.preventDefault(); depth++; if(isConnected()) box.classList.add("drop"); });
+    box.addEventListener("dragover",e=>{ if(!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect=isConnected()?"copy":"none"; });
+    box.addEventListener("dragleave",()=>{ if(--depth<=0){ depth=0; box.classList.remove("drop"); } });
+    box.addEventListener("drop",e=>{
+      if(!hasFiles(e)) return;
+      e.preventDefault(); e.stopPropagation(); depth=0; box.classList.remove("drop");
+      if(!isConnected()){ toast("共有サーバーに接続すると添付できます"); return; }
+      if(box.classList.contains("busy")){ toast("アップロードが終わってからドロップしてください"); return; }
+      upload([...e.dataTransfer.files]);
+    });
     const removeAttachment=async a=>{
       if(!confirm("「"+a.name+"」の添付を削除します。よろしいですか？\n（ファイルは共有サーバーのGoogleドライブのゴミ箱に移ります）")) return;
       if(!isConnected()){ toast("共有サーバーに接続すると削除できます"); return; }
