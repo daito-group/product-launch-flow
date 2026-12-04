@@ -183,6 +183,16 @@
   .field .uwrap input{border:0;background:transparent;padding:0;box-shadow:none;flex:1;min-width:0;text-align:right}
   .field .uwrap input:focus{box-shadow:none}
   .field .uwrap .unit{flex:none;color:var(--muted);font-size:13px;font-weight:700}
+  /* 製造原価表（添付ファイル） */
+  .attach{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;padding:8px 9px}
+  .attach.busy{opacity:.55;pointer-events:none}
+  .attach .af{display:flex;align-items:center;gap:8px;min-width:0}
+  .attach .af .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;font:inherit;font-weight:700;color:var(--ink);text-align:left;cursor:pointer}
+  .attach .af .fn:hover{color:var(--accent);text-decoration:underline}
+  .attach .af .fm{flex:none;font-size:11px;color:var(--muted)}
+  .attach .af .btn{padding:4px 9px;font-size:12px}
+  .attach .none{font-size:12px;color:var(--muted)}
+  .attach .add{align-self:flex-start;padding:5px 11px;font-size:12px}
   /* 自動計算フィールド（値入率）は入力不可・見た目で区別 */
   .field .uwrap.auto{background:var(--surface-2);border-style:dashed}
   .field .uwrap.auto:focus-within{box-shadow:none;border-color:var(--line-strong)}
@@ -404,7 +414,7 @@ function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("show")
 function todayStr(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function newProduct(seed){
   const steps={}; STEP_LIST.forEach(s=>steps[s.no]={status:"未着手",start:"",done:"",note:"",owner:""});
-  return Object.assign({id:uid(),name:"",reqDate:"",introDate:"",nextAction:"",nextDate:"",stage:"構想中",kind:"",owner:"",client:"",retail:"",unit:"",cost:"",markup:"",spec:"",qty:"",planStart:"",start:"",note:"",share:"",steps,createdAt:Date.now()}, seed||{});
+  return Object.assign({id:uid(),name:"",reqDate:"",introDate:"",nextAction:"",nextDate:"",stage:"構想中",kind:"",owner:"",client:"",retail:"",unit:"",cost:"",markup:"",spec:"",qty:"",planStart:"",start:"",note:"",share:"",costFiles:[],steps,createdAt:Date.now()}, seed||{});
 }
 function completed(p){ return STEP_LIST.reduce((n,s)=>n+(SETTLED.includes((p.steps[s.no]||{}).status)?1:0),0); }
 function progress(p){ return Math.round(completed(p)/TOTAL*100); }
@@ -448,7 +458,7 @@ const isConnected=()=>!!(conn.url&&conn.token);
 const clone=o=>JSON.parse(JSON.stringify(o));
 function canon(o){ if(Array.isArray(o)) return "["+o.map(canon).join(",")+"]"; if(o&&typeof o==="object") return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canon(o[k])).join(",")+"}"; return JSON.stringify(o===undefined?null:o); }
 const same=(a,b)=>canon(a)===canon(b);
-const PDEF={name:"",reqDate:"",introDate:"",nextAction:"",nextDate:"",stage:"構想中",kind:"",owner:"",client:"",retail:"",unit:"",cost:"",markup:"",spec:"",qty:"",planStart:"",start:"",note:"",share:""};
+const PDEF={name:"",reqDate:"",introDate:"",nextAction:"",nextDate:"",stage:"構想中",kind:"",owner:"",client:"",retail:"",unit:"",cost:"",markup:"",spec:"",qty:"",planStart:"",start:"",note:"",share:"",costFiles:[]};
 const SDEF={status:"未着手",start:"",done:"",note:"",owner:""};
 const bval=(o,k,def)=> (o && k in o) ? o[k] : (def && k in def ? def[k] : undefined);
 /* 既定値のままの欄・工程を除いた「中身」（画面を開いただけで生じる差分を変更扱いしないため） */
@@ -520,6 +530,23 @@ async function serverCall(payload, keepalive){
   const res=await fetch(conn.url,{method:"POST",body:JSON.stringify(Object.assign({token:conn.token},payload)),keepalive:!!keepalive});
   const txt=await res.text(); let j; try{ j=JSON.parse(txt); }catch(e){ throw new Error("応答が不正です（URLを確認してください）"); }
   return j;
+}
+/* 添付ファイル（製造原価表）。ファイル本体は共有サーバー側のGoogleドライブに置き、商品には名前とIDだけを持たせる */
+const ATTACH_MAX=10*1024*1024;   // サーバー側の上限と同じ10MB
+const attachErr=r=>({action:"共有サーバーのスクリプトが古いままです。管理者がスクリプトを更新してください",toolarge:"10MBを超えています",notfound:"ファイルが見つかりません（削除された可能性があります）",token:"合言葉が違います",empty:"空のファイルです"}[r.error]||r.message||r.error||"不明なエラー");
+function fmtSize(n){ n=Number(n)||0; return n>=1048576? (n/1048576).toFixed(1)+"MB" : Math.max(1,Math.round(n/1024))+"KB"; }
+function fileToBase64(file){ return new Promise((ok,ng)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(",")[1]||""); r.onerror=()=>ng(new Error("ファイルを読めません")); r.readAsDataURL(file); }); }
+async function downloadAttachment(a){
+  if(!isConnected()){ toast("共有サーバーに接続するとダウンロードできます"); return; }
+  toast("「"+a.name+"」をダウンロード中…");
+  try{
+    const r=await serverCall({action:"download",id:a.id});
+    if(!r.ok) throw new Error(attachErr(r));
+    const bin=atob(r.data||""), u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
+    const url=URL.createObjectURL(new Blob([u8],{type:r.mime||"application/octet-stream"}));
+    const link=el("a"); link.href=url; link.download=a.name||r.name||"file"; document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+  }catch(e){ toast("ダウンロードできませんでした："+e.message); }
 }
 function setPill(kind,text){ const p=$("#syncPill"); if(!p)return; p.className="syncpill"+(kind?(" "+kind):""); p.textContent=text; }
 function refreshPill(){ const b=$("#offlineBanner"); if(b) b.hidden=isConnected(); if(!isConnected()){ setPill("","未接続（この端末のみ）"); return; } setPill("on","共有中"); }
@@ -600,7 +627,7 @@ async function pushToServer(keepalive){
 /* この端末だけに保存されている商品を共有データへ追加（共有データ側の内容は消さない） */
 const SEED_NAMES=["サンプル商品（削除できます）","減塩和風ドレッシング（200ml）","（例）減塩和風ドレッシング（200ml）"];
 const isSeed=p=>SEED_NAMES.includes(p.name||"");
-const isBlank=p=>!p.name && !["introDate","nextAction","nextDate","kind","owner","client","retail","unit","cost","spec","qty","planStart","start","note","share"].some(k=>p[k]) && !Object.values(p.steps||{}).some(v=>v&&((v.status&&v.status!=="未着手")||v.owner||v.start||v.done||v.note));
+const isBlank=p=>!p.name && !["introDate","nextAction","nextDate","kind","owner","client","retail","unit","cost","spec","qty","planStart","start","note","share"].some(k=>p[k]) && !(p.costFiles||[]).length && !Object.values(p.steps||{}).some(v=>v&&((v.status&&v.status!=="未着手")||v.owner||v.start||v.done||v.note));
 function localOnly(snap){ const inRemote=new Set(((baseState&&baseState.products)||[]).map(p=>p.id)); return ((snap&&snap.products)||[]).filter(p=>!inRemote.has(p.id)&&!isSeed(p)&&!isBlank(p)); }
 function addLocalOnly(snap){ const extra=localOnly(snap), inState=new Set(state.products.map(p=>p.id)); extra.forEach(p=>{ if(!inState.has(p.id)) state.products.push(clone(p)); }); return extra.length; }
 function offerLocalUpload(snap){
@@ -667,7 +694,7 @@ function card(p){
     <div class="pc-top">
       <div style="min-width:0">
         <h3>${esc(p.name||"（タイトル未設定）")}</h3>
-        <div class="pmeta">${p.kind?`<span class="kindtag kt-${KIND_KEY[p.kind]||""}">${esc(p.kind)}</span>`:""}${p.client?`<span>${esc(p.client)}</span>`:""}${p.owner?`<span>営業 ${esc(p.owner)}</span>`:""}${p.start?`<span>販売開始 ${esc(p.start)}</span>`:""}</div>
+        <div class="pmeta">${p.kind?`<span class="kindtag kt-${KIND_KEY[p.kind]||""}">${esc(p.kind)}</span>`:""}${p.client?`<span>${esc(p.client)}</span>`:""}${p.owner?`<span>営業 ${esc(p.owner)}</span>`:""}${p.start?`<span>販売開始 ${esc(p.start)}</span>`:""}${(p.costFiles||[]).length?`<span>原価表あり</span>`:""}</div>
         ${(p.nextDate||p.nextAction)?`<div class="pnext${p.nextDate&&p.nextDate<todayStr()?" over":""}" title="次回アクション"><b>次回 ${p.nextDate?esc(p.nextDate.slice(5).replace("-","/")):"日付未定"}</b>${esc(p.nextAction||"")}</div>`:""}
       </div>
       <div class="pc-topright">
@@ -755,6 +782,54 @@ function openDetail(id){
     const w=el("div","uwrap auto"); w.appendChild(inp); w.appendChild(Object.assign(el("span","unit"),{textContent:"％"}));
     f.appendChild(w); return f;
   };
+  // 製造原価表（Excel）の添付。共有サーバーに接続しているときだけ追加できる
+  const attachField=()=>{
+    const f=el("div","field full"); f.innerHTML="<label>製造原価表（Excel）</label>";
+    const box=el("div","attach"); f.appendChild(box);
+    const picker=el("input"); picker.type="file"; picker.accept=".xlsx,.xlsm,.xls,.csv"; picker.multiple=true; picker.hidden=true;
+    const draw=()=>{
+      box.innerHTML="";
+      const files=p.costFiles||[];
+      if(!files.length) box.appendChild(el("div","none",isConnected()?"添付されたファイルはありません":"共有サーバーに接続すると添付できます"));
+      files.forEach(a=>{
+        const row=el("div","af");
+        const fn=el("button","fn"); fn.type="button"; fn.textContent=a.name; fn.title="ダウンロード"; fn.onclick=()=>downloadAttachment(a);
+        const fm=el("span","fm"); fm.textContent=fmtSize(a.size)+(a.at?"・"+a.at.slice(5).replace("-","/"):"");
+        const dl=el("button","btn","ダウンロード"); dl.type="button"; dl.onclick=()=>downloadAttachment(a);
+        const rm=el("button","btn danger","削除"); rm.type="button"; rm.onclick=()=>removeAttachment(a);
+        row.append(fn,fm,dl,rm); box.appendChild(row);
+      });
+      if(isConnected()){ const add=el("button","btn add","＋ ファイルを添付"); add.type="button"; add.onclick=()=>picker.click(); box.appendChild(add); }
+      box.appendChild(picker);
+    };
+    picker.onchange=async()=>{
+      const list=[...picker.files]; picker.value="";
+      for(const file of list){
+        if(file.size>ATTACH_MAX){ toast("「"+file.name+"」は10MBを超えるため添付できません"); continue; }
+        box.classList.add("busy"); toast("「"+file.name+"」をアップロード中…");
+        try{
+          const data=await fileToBase64(file);
+          const r=await serverCall({action:"upload",productId:p.id,productName:p.name||"",name:file.name,mime:file.type||"",data});
+          if(!r.ok) throw new Error(attachErr(r));
+          (p.costFiles||(p.costFiles=[])).push({id:r.id,name:r.name||file.name,size:r.size||file.size,at:todayStr()});
+          persist(); render(); toast("「"+file.name+"」を添付しました");
+        }catch(e){ toast("添付できませんでした："+e.message); }
+        finally{ box.classList.remove("busy"); draw(); }
+      }
+    };
+    const removeAttachment=async a=>{
+      if(!confirm("「"+a.name+"」の添付を削除します。よろしいですか？\n（ファイルは共有サーバーのGoogleドライブのゴミ箱に移ります）")) return;
+      if(!isConnected()){ toast("共有サーバーに接続すると削除できます"); return; }
+      box.classList.add("busy");
+      try{
+        const r=await serverCall({action:"trash",id:a.id});
+        if(!r.ok && r.error!=="notfound") throw new Error(attachErr(r));
+        p.costFiles=(p.costFiles||[]).filter(x=>x.id!==a.id); persist(); render(); toast("削除しました");
+      }catch(e){ toast("削除できませんでした："+e.message); }
+      finally{ box.classList.remove("busy"); draw(); }
+    };
+    draw(); return f;
+  };
   // 次回アクション：日付（一覧の並び順に使う）と内容を1行に
   const nextField=()=>{
     const f=el("div","field full ltext"); f.innerHTML="<label>次回アクション（日付・内容）</label>";
@@ -780,6 +855,7 @@ function openDetail(id){
   info.appendChild(F("希望納入単価","unit","text",false,"円",refreshMarkup));
   info.appendChild(F("目標製造原価","cost","text",false,"円",refreshMarkup));
   info.appendChild(markupField());
+  info.appendChild(attachField());   // 製造原価表（Excel）の添付
   info.appendChild(F("規格","spec","text"));
   info.appendChild(F("予想出数","qty","text"));
   info.appendChild(F("企画開始日","planStart","date"));
@@ -809,7 +885,7 @@ function openDetail(id){
   const del=el("button","btn danger",trash+"削除");
   del.onclick=()=>{ if(confirm(`「${p.name||"この商品"}」を削除します。\nこの操作は元に戻せません。本当に削除してよろしいですか？`)){ state.products=state.products.filter(x=>x.id!==id); persist(); closeDetail(); render(); toast("削除しました"); } };
   const dup=el("button","btn","複製");
-  dup.onclick=()=>{ const np=JSON.parse(JSON.stringify(p)); np.id=uid(); np.name=(p.name||"商品")+"（複製）"; np.reqDate=todayStr(); np.createdAt=Date.now(); state.products.push(np); persist(); render(); openDetail(np.id); toast("複製しました"); };
+  dup.onclick=()=>{ const np=JSON.parse(JSON.stringify(p)); np.id=uid(); np.name=(p.name||"商品")+"（複製）"; np.reqDate=todayStr(); np.costFiles=[]; np.createdAt=Date.now(); state.products.push(np); persist(); render(); openDetail(np.id); toast("複製しました"); };
   const save=el("button","btn primary",`<svg class="icon" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>保存`);
   save.onclick=()=>{ if(document.activeElement&&document.activeElement.blur) document.activeElement.blur(); persist(); toast("保存しました"); closeDetail(); };
   // 入力内容をA4記入用紙の形で印刷（別タブで開いて印刷ダイアログを出す）
